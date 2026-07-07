@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>発表者ランダム選出ツール</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Awesome (アイコン用) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts (日本語フォント) -->
+    <link href="https://fonts.googleapis.com/css2?family=Kiwi+Maru:wght@400;500&family=Zen+Maru+Gothic:wght@500;700;900&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Zen Maru Gothic', sans-serif;
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            min-height: 100vh;
+        }
+        
+        .pop-font {
+            font-family: 'Kiwi Maru', serif;
+        }
+
+        /* 3Dカードの裏返りアニメーション用 */
+        .card-container {
+            perspective: 1000px;
+        }
+
+        .card-inner {
+            transition: transform 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            transform-style: preserve-3d;
+        }
+
+        .card-flipped {
+            transform: rotateY(180deg);
+        }
+
+        .card-front, .card-back {
+            backface-visibility: hidden;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .card-back {
+            transform: rotateY(180deg);
+        }
+
+        /* ふわふわ浮かぶアニメーション */
+        @keyframes float {
+            0%, 100% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(-10px) rotate(2deg); }
+        }
+
+        .floating-element {
+            animation: float 4s ease-in-out infinite;
+        }
+
+        /* スポットライト（当選時） */
+        .spotlight {
+            position: absolute;
+            inset: 0;
+            background: radial-gradient(closest-side, rgba(255,255,255,0.25), transparent 60%);
+            border-radius: 1rem;
+            opacity: 0;
+            transform: scale(0.95);
+            transition: opacity 0.6s ease, transform 0.6s ease;
+            pointer-events: none;
+            z-index: 5;
+        }
+        .card-flipped .spotlight {
+            opacity: 1;
+            transform: scale(1.05);
+        }
+
+        /* カウントダウンオーバーレイ */
+        #countdown-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s ease;
+        }
+        #countdown-overlay.show { opacity: 1; }
+        #countdown-overlay .num {
+            font-size: 6rem;
+            color: #fff;
+            text-shadow: 0 6px 24px rgba(0,0,0,0.45);
+            transform: scale(0.7);
+            transition: transform 0.35s cubic-bezier(.2,.9,.3,1), opacity 0.35s;
+            opacity: 0;
+        }
+        #countdown-overlay .num.show { transform: scale(1); opacity: 1; }
+
+        /* スクリーンリーダー用非表示ユーティリティ */
+        .sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+
+        /* 紙吹雪のキャンバス用 */
+        #canvas-confetti {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-between p-4 md:p-8 relative overflow-hidden select-none">
+    
+    <!-- 紙吹雪用キャンバス -->
+    <canvas id="canvas-confetti"></canvas>
+
+    <!-- ヘッダー -->
+    <header class="w-full max-w-2xl text-center my-4 z-10">
+        <h1 class="text-3xl md:text-4xl font-extrabold text-slate-800 tracking-wider flex items-center justify-center gap-3 drop-shadow-sm">
+            <span class="text-indigo-600 floating-element"><i class="fa-solid fa-graduation-cap"></i></span>
+            <span>発表者選出ルーレット</span>
+        </h1>
+        <p class="text-slate-600 text-sm md:text-base mt-2">
+            5名の候補者から次の発表者をランダムに選出します🎉
+        </p>
+    </header>
+    <div id="live-region" aria-live="polite" class="sr-only"></div>
+
+    <!-- メインコンテンツ -->
+    <main class="w-full max-w-2xl flex-grow flex flex-col items-center justify-center gap-6 z-10 my-4">
+        
+        <!-- 発表者表示用 3Dカード -->
+        <div class="card-container w-full max-w-sm h-64 md:h-80 relative">
+            <div id="presenter-card" class="card-inner w-full h-full relative shadow-2xl rounded-3xl cursor-pointer" tabindex="0" role="button" aria-pressed="false" aria-label="発表者カード">
+                
+                <!-- カードの表面 (選出前/待機中) -->
+                <div class="card-front w-full h-full bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 rounded-3xl flex flex-col items-center justify-center p-6 border-4 border-white text-white shadow-inner">
+                    <div class="text-6xl mb-4 floating-element">
+                        <i class="fa-solid fa-circle-question"></i>
+                    </div>
+                    <p class="text-xl md:text-2xl font-bold tracking-widest pop-font">次はだれかな？</p>
+                    <p class="text-xs opacity-80 mt-2">「次の人を選出」を押してね！</p>
+                </div>
+                
+                <!-- カードの裏面 (発表者決定) -->
+                <div class="card-back w-full h-full bg-white rounded-3xl flex flex-col items-center justify-between p-6 md:p-8 border-4 border-emerald-400 text-slate-800">
+                    <div class="spotlight" aria-hidden="true"></div>
+                    <div class="w-full flex justify-between items-center text-emerald-500">
+                        <span class="text-xs font-bold px-3 py-1 bg-emerald-50 rounded-full border border-emerald-200">
+                            <span id="presenter-order">第1発表者</span>
+                        </span>
+                        <i class="fa-solid fa-bullhorn text-xl animate-bounce"></i>
+                    </div>
+                    
+                    <div class="text-center my-auto">
+                        <p class="text-xs text-slate-400 tracking-widest mb-1">SELECTED PRESENTER</p>
+                        <h2 id="presenter-name" class="text-4xl md:text-5xl font-black text-slate-800 tracking-wider py-2">
+                            佐藤
+                        </h2>
+                        <span class="text-lg md:text-xl font-bold text-emerald-500 mt-2 block">さん</span>
+                    </div>
+
+                    <div class="w-full text-center text-xs text-slate-400">
+                        おめでとうございます！準備はいいですか？
+                    </div>
+                </div>
+
+            </div>
+            <!-- カウントダウンオーバーレイ（カード上） -->
+            <div id="countdown-overlay" aria-hidden="true">
+                <div id="countdown-num" class="num">3</div>
+            </div>
+        </div>
+
+        <!-- 進捗ステータス -->
+        <div class="w-full bg-white/80 backdrop-blur-md rounded-2xl p-4 shadow-md flex justify-between items-center gap-4">
+            <div class="flex flex-col">
+                <span class="text-xs text-slate-400">選出状況</span>
+                <span id="progress-text" class="text-sm font-bold text-slate-700">残りの候補者: 5名 / 5名</span>
+            </div>
+            <!-- インジケータードット -->
+            <div id="progress-dots" class="flex gap-2">
+                <div class="w-3 h-3 rounded-full bg-indigo-500 transition-all duration-300"></div>
+                <div class="w-3 h-3 rounded-full bg-indigo-500 transition-all duration-300"></div>
+                <div class="w-3 h-3 rounded-full bg-indigo-500 transition-all duration-300"></div>
+                <div class="w-3 h-3 rounded-full bg-indigo-500 transition-all duration-300"></div>
+                <div class="w-3 h-3 rounded-full bg-indigo-500 transition-all duration-300"></div>
+            </div>
+        </div>
+
+        <!-- アクションボタンエリア -->
+        <div class="w-full flex flex-col sm:flex-row gap-3 justify-center items-center">
+            <!-- 選出ボタン -->
+            <button id="btn-draw" class="w-full sm:w-auto px-8 py-4 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-black text-xl rounded-2xl shadow-lg hover:shadow-indigo-500/30 transform active:scale-95 transition-all duration-200 flex items-center justify-center gap-3">
+                <i class="fa-solid fa-dice"></i>
+                <span>次の人を選出！</span>
+            </button>
+
+            <!-- リセットボタン -->
+            <button id="btn-reset" class="w-full sm:w-auto px-6 py-4 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-base rounded-2xl shadow-md transform active:scale-95 transition-all duration-200 flex items-center justify-center gap-2">
+                <i class="fa-solid fa-rotate-right"></i>
+                <span>メンバー再生成</span>
+            </button>
+        </div>
+
+    </main>
+
+    <!-- 候補者一覧リスト -->
+    <footer class="w-full max-w-2xl bg-white/60 backdrop-blur-sm rounded-2xl p-4 shadow-sm z-10 border border-white/40">
+        <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 text-center">本日の発表候補者一覧</h3>
+        <div id="candidates-list" class="flex flex-wrap gap-2 justify-center">
+            <!-- JSで動的にバッジを生成 -->
+        </div>
+    </footer>
+
+    <!-- JavaScript 制御ロジック -->
+    <script>
+        // 日本の苗字プール（ランダム生成用）
+        const japaneseLastNames = [
+            "佐藤", "鈴木", "高橋", "田中", "伊藤", "渡辺", "山本", "中村", "小林", "加藤",
+            "吉田", "山田", "佐々木", "山口", "松本", "井上", "木村", "林", "斎藤", "清水",
+            "山崎", "森", "池田", "橋本", "阿部", "石川", "山内", "小川", "前田", "岡田",
+            "長谷川", "藤田", "後藤", "近藤", "村上", "坂本", "遠藤", "青木", "藤井", "西村",
+            "福田", "太田", "三浦", "藤原", "岡本", "松田", "中川", "中野", "原田", "小野"
+        ];
+
+        // 状態管理
+        let candidates = [];      // 候補者5名の名前
+        let selectedList = [];    // すでに選出された発表者リスト
+        let isAnimating = false;  // アニメーション中フラグ
+
+        // DOMの取得
+        const presenterCard = document.getElementById('presenter-card');
+        const presenterName = document.getElementById('presenter-name');
+        const presenterOrder = document.getElementById('presenter-order');
+        const btnDraw = document.getElementById('btn-draw');
+        const btnReset = document.getElementById('btn-reset');
+        const progressText = document.getElementById('progress-text');
+        const progressDots = document.getElementById('progress-dots');
+        const candidatesList = document.getElementById('candidates-list');
+        const canvas = document.getElementById('canvas-confetti');
+        const ctx = canvas.getContext('2d');
+
+        // キャンバスサイズ調整用
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // --- 紙吹雪（Confetti）システム ---
+        let particles = [];
+        const colors = ['#f59e0b', '#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#ef4444'];
+        const MAX_PARTICLES = 300; // 上限
+
+        // WebAudio 簡易サウンド（ドラムロール + チア）
+        let audioCtx = null;
+
+        function ensureAudio() {
+            if (audioCtx) return true;
+            try {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                if (!AC) return false;
+                audioCtx = new AC();
+                // 一部ブラウザはユーザー操作がないと再生が制限されるため、明示的に resume
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume().catch(() => {});
+                }
+                return true;
+            } catch (e) {
+                return false;
+            }
+        }
+
+        function playDrumroll(duration = 900) {
+            if (!ensureAudio()) return;
+            const now = audioCtx.currentTime;
+            const end = now + duration / 1000;
+            let t = now;
+            while (t < end) {
+                const o = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                o.type = 'square';
+                o.frequency.value = 100 + Math.random() * 200;
+                g.gain.value = 0.02;
+                o.connect(g);
+                g.connect(audioCtx.destination);
+                o.start(t);
+                o.stop(t + 0.06);
+                t += 0.06 + Math.random() * 0.02;
+            }
+        }
+
+        function playCheer() {
+            if (!ensureAudio()) return;
+            const o = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(440, audioCtx.currentTime);
+            o.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.6);
+            g.gain.value = 0.05;
+            o.connect(g);
+            g.connect(audioCtx.destination);
+            o.start();
+            o.stop(audioCtx.currentTime + 0.7);
+        }
+
+        class Particle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 8 + 6;
+                this.color = colors[Math.floor(Math.random() * colors.length)];
+                this.speedX = Math.random() * 10 - 5;
+                this.speedY = Math.random() * -15 - 5;
+                this.gravity = 0.4;
+                this.rotation = Math.random() * 360;
+                this.rotationSpeed = Math.random() * 10 - 5;
+                this.opacity = 1;
+            }
+
+            update() {
+                this.speedY += this.gravity;
+                this.x += this.speedX;
+                this.y += this.speedY;
+                this.rotation += this.rotationSpeed;
+                this.opacity -= 0.015;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation * Math.PI / 180);
+                ctx.fillStyle = this.color;
+                ctx.globalAlpha = this.opacity;
+                ctx.fillRect(-this.size / 2, -this.size / 2, this.size, this.size);
+                ctx.restore();
+            }
+        }
+
+        function createConfetti() {
+            // 画面の下部両端から紙吹雪を打ち上げる（上限チェック）
+            if (particles.length > MAX_PARTICLES) return;
+            for (let i = 0; i < 40; i++) {
+                if (particles.length >= MAX_PARTICLES) break;
+                particles.push(new Particle(0, canvas.height));
+                if (particles.length >= MAX_PARTICLES) break;
+                particles.push(new Particle(canvas.width, canvas.height));
+            }
+        }
+
+        function animateParticles() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            particles = particles.filter(p => p.opacity > 0 && p.y < canvas.height);
+            particles.forEach(p => {
+                p.update();
+                p.draw();
+            });
+            requestAnimationFrame(animateParticles);
+        }
+        animateParticles();
+
+        // カウントダウン表示（Promise）
+        function showCountdown(seconds = 3) {
+            return new Promise(resolve => {
+                const overlay = document.getElementById('countdown-overlay');
+                const numEl = document.getElementById('countdown-num');
+                overlay.classList.add('show');
+                let n = seconds;
+                function showNext() {
+                    numEl.textContent = n;
+                    numEl.classList.remove('show');
+                    // 再描画トリガ
+                    requestAnimationFrame(() => {
+                        numEl.classList.add('show');
+                    });
+                    if (n <= 1) {
+                        setTimeout(() => {
+                            overlay.classList.remove('show');
+                            resolve();
+                        }, 500);
+                    } else {
+                        n--;
+                        setTimeout(showNext, 700);
+                    }
+                }
+                // ドラムロールを開始
+                playDrumroll(seconds * 300);
+                showNext();
+            });
+        }
+
+        // --- アプリ主要機能 ---
+
+        // 初期化: 5名の名前をランダムに選定
+        function initApp() {
+            candidates = [];
+            selectedList = [];
+            isAnimating = false;
+
+            // 重複なしで5つの姓をランダム抽出
+            const tempPool = [...japaneseLastNames];
+            for (let i = 0; i < 5; i++) {
+                const randomIndex = Math.floor(Math.random() * tempPool.length);
+                candidates.push(tempPool.splice(randomIndex, 1)[0]);
+            }
+
+            // UIの初期リセット
+            presenterCard.classList.remove('card-flipped');
+            btnDraw.disabled = false;
+            btnDraw.classList.remove('opacity-50', 'cursor-not-allowed');
+            btnDraw.innerHTML = '<i class="fa-solid fa-dice"></i><span>次の人を選出！</span>';
+            
+            updateUI();
+        }
+
+        // UI表示の更新
+        function updateUI() {
+            // リストの描画
+            candidatesList.innerHTML = '';
+            candidates.forEach(name => {
+                const isSelected = selectedList.includes(name);
+                const badge = document.createElement('span');
+                badge.className = `px-3 py-1.5 rounded-full text-sm font-bold border transition-all duration-300 ${
+                    isSelected 
+                    ? 'bg-slate-100 text-slate-400 line-through border-slate-200' 
+                    : 'bg-white text-slate-700 border-slate-300 shadow-sm'
+                }`;
+                badge.textContent = `${name} さん`;
+                candidatesList.appendChild(badge);
+            });
+
+            // ステータス表示
+            const remainingCount = candidates.length - selectedList.length;
+            progressText.textContent = `残りの候補者: ${remainingCount}名 / 5名`;
+
+            // 進捗インジケーター（ドット）の更新
+            const dots = progressDots.querySelectorAll('div');
+            dots.forEach((dot, index) => {
+                if (index < remainingCount) {
+                    dot.className = 'w-3 h-3 rounded-full bg-indigo-500 transition-all duration-300 scale-100';
+                } else {
+                    dot.className = 'w-3 h-3 rounded-full bg-slate-300 transition-all duration-300 scale-90';
+                }
+            });
+        }
+
+        // 次の発表者を選出する
+        async function drawNextPresenter() {
+            if (isAnimating) return;
+
+            // 残りの候補者を取得
+            const remaining = candidates.filter(name => !selectedList.includes(name));
+            
+            if (remaining.length === 0) {
+                return; // 全員選出済み
+            }
+
+            isAnimating = true;
+
+            // すでにカードが裏返っている場合は一旦表に戻す
+            if (presenterCard.classList.contains('card-flipped')) {
+                presenterCard.classList.remove('card-flipped');
+                presenterCard.setAttribute('aria-pressed', 'false');
+                await new Promise(r => setTimeout(r, 400));
+            }
+
+            // カウントダウン（音付き）を表示してからルーレット演出
+            await showCountdown(3);
+            runRouletteEffect(remaining);
+        }
+
+        // ルーレット（ダミーシャッフル）演出
+        function runRouletteEffect(remainingPool) {
+            let rollCount = 0;
+            const maxRolls = 15; // シャッフルの回数
+            const intervalTime = 80; // シャッフルの間隔 (ms)
+
+            // ドラムロール的な演出のために表面テキストを仮に変更
+            const cardFront = presenterCard.querySelector('.card-front');
+            const originalFrontHTML = cardFront.innerHTML;
+
+            const rouletteTimer = setInterval(() => {
+                // プールからランダムな名前を仮表示
+                const dummyName = remainingPool[Math.floor(Math.random() * remainingPool.length)];
+                cardFront.innerHTML = `
+                    <div class="text-6xl mb-4 text-amber-300 animate-spin" style="animation-duration: 0.5s;">
+                        <i class="fa-solid fa-spinner"></i>
+                    </div>
+                    <p class="text-3xl font-black tracking-wider text-yellow-100">${dummyName}</p>
+                    <p class="text-xs opacity-80 mt-2">ルーレット回転中...</p>
+                `;
+                
+                rollCount++;
+                if (rollCount >= maxRolls) {
+                    clearInterval(rouletteTimer);
+                    
+                    // 最終決定
+                    const chosenName = remainingPool[Math.floor(Math.random() * remainingPool.length)];
+                    selectedList.push(chosenName);
+                    
+                    // カードの裏面データ（結果）を設定
+                    presenterName.textContent = chosenName;
+                    presenterOrder.textContent = '第' + selectedList.length + '発表者';
+
+                    // 元の表面表示に戻す（次回のため）
+                    cardFront.innerHTML = originalFrontHTML;
+
+                    // 決定のカードフリップアニメーション
+                    setTimeout(() => {
+                        presenterCard.classList.add('card-flipped');
+                        presenterCard.setAttribute('aria-pressed', 'true');
+
+                        // クラッカー（紙吹雪）エフェクト！
+                        createConfetti();
+                        // 歓声
+                        playCheer();
+
+                        // ライブリージョンで読み上げ
+                        const live = document.getElementById('live-region');
+                        if (live) live.textContent = `${chosenName} さんが選ばれました。`;
+
+                        // UI更新
+                        updateUI();
+                        isAnimating = false;
+
+                        // 全員選出された場合のボタン変更
+                        if (selectedList.length === 5) {
+                            btnDraw.disabled = true;
+                            btnDraw.classList.add('opacity-50', 'cursor-not-allowed');
+                            btnDraw.innerHTML = '<i class="fa-solid fa-check"></i><span>全員選出しました！</span>';
+                        }
+                    }, 200);
+                }
+            }, intervalTime);
+        }
+
+        // --- イベントリスナー ---
+
+        // 選出ボタン
+        btnDraw.addEventListener('click', drawNextPresenter);
+
+        // リセットボタン（メンバー再生成）
+        btnReset.addEventListener('click', () => {
+            if (isAnimating) return;
+            initApp();
+        });
+
+        // 3Dカード自体をタップ・クリックしても選出を開始
+        presenterCard.addEventListener('click', () => {
+            const remaining = candidates.filter(name => !selectedList.includes(name));
+            if (remaining.length > 0) {
+                drawNextPresenter();
+            }
+        });
+
+        // キーボードからも操作可能に（Enter / Space）
+        presenterCard.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                const remaining = candidates.filter(name => !selectedList.includes(name));
+                if (remaining.length > 0) drawNextPresenter();
+            }
+        });
+
+        // アプリケーション起動
+        window.onload = () => {
+            initApp();
+        };
+    </script>
+</body>
+</html>
